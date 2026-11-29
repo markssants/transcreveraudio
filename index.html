@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transcrever Áudio</title>
+<style>
+  :root { --fundo:#f5f5f7; --cartao:#fff; --texto:#1d1d1f; --suave:#6e6e73; --borda:#d2d2d7; --destaque:#0066cc; --erro:#c0262d; }
+  @media (prefers-color-scheme: dark) {
+    :root { --fundo:#161617; --cartao:#222224; --texto:#f5f5f7; --suave:#a1a1a6; --borda:#424245; --destaque:#4da3ff; --erro:#ff6b6b; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:32px 16px; background:var(--fundo); color:var(--texto); font:16px/1.5 -apple-system, system-ui, sans-serif; }
+  main { max-width:760px; margin:0 auto; }
+  h1 { margin:0; font-size:28px; }
+  h2 { font-size:19px; margin:32px 0 12px; }
+  .suave { color:var(--suave); margin:4px 0 24px; }
+  #area { display:block; border:2px dashed var(--borda); border-radius:14px; padding:40px 16px; text-align:center; cursor:pointer; background:var(--cartao); }
+  #area.sobre, #area:hover, #area:focus-within { border-color:var(--destaque); }
+  #arquivos { position:absolute; opacity:0; width:1px; height:1px; }
+  ul { list-style:none; padding:0; margin:12px 0; }
+  li { display:flex; justify-content:space-between; gap:12px; padding:8px 4px; border-bottom:1px solid var(--borda); }
+  li span:first-child { overflow-wrap:anywhere; }
+  li span:last-child { color:var(--suave); white-space:nowrap; }
+  button { font:inherit; border:1px solid var(--borda); background:var(--cartao); color:var(--texto); border-radius:8px; padding:7px 14px; cursor:pointer; }
+  button.principal { background:var(--destaque); border-color:var(--destaque); color:#fff; font-weight:600; }
+  button:disabled { opacity:.45; cursor:default; }
+  .botoes { display:flex; flex-wrap:wrap; gap:8px; }
+  article { background:var(--cartao); border:1px solid var(--borda); border-radius:12px; padding:14px; margin-bottom:14px; }
+  article h3 { margin:0 0 8px; font-size:15px; overflow-wrap:anywhere; }
+  textarea { width:100%; min-height:140px; resize:vertical; font:inherit; color:inherit; background:transparent; border:1px solid var(--borda); border-radius:8px; padding:10px; margin-bottom:8px; }
+  .erro { color:var(--erro); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Transcrever Áudio</h1>
+  <p class="suave">Português (Brasil). Tudo é processado no seu Mac, nada vai para a internet.</p>
+
+  <label id="area">
+    <input type="file" id="arquivos" multiple accept="audio/*,video/*,.opus,.ogg,.m4a,.mp3,.wav,.aac,.flac,.amr">
+    <strong>Clique para escolher</strong> ou arraste os áudios aqui
+  </label>
+
+  <ul id="lista"></ul>
+  <div class="botoes">
+    <button class="principal" id="iniciar" disabled>Transcrever</button>
+    <button id="limpar" disabled>Limpar tudo</button>
+  </div>
+
+  <h2>Texto transcrito</h2>
+  <div class="botoes" style="margin-bottom:12px">
+    <button id="copiarTudo" disabled>Copiar tudo</button>
+    <button id="baixarTudo" disabled>Baixar tudo (.txt)</button>
+  </div>
+  <p class="suave" id="vazio">O texto aparece aqui depois da transcrição.</p>
+  <div id="resultados" aria-live="polite"></div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let itens = [];      // { arquivo, estado, status }
+let prontos = [];    // { nome, campo }
+let ocupado = false;
+
+function criar(tag, texto, classe) {
+  const el = document.createElement(tag);
+  if (texto) el.textContent = texto;
+  if (classe) el.className = classe;
+  return el;
+}
+
+function atualizar() {
+  $('iniciar').disabled = ocupado || !itens.some(i => i.estado !== 'pronto');
+  $('iniciar').textContent = ocupado ? 'Transcrevendo…' : 'Transcrever';
+  $('limpar').disabled = ocupado || !itens.length;
+  $('copiarTudo').disabled = $('baixarTudo').disabled = !prontos.length;
+  $('vazio').hidden = $('resultados').childElementCount > 0;
+}
+
+function adicionar(arquivos) {
+  for (const arquivo of arquivos) {
+    const li = criar('li');
+    const status = criar('span', 'Na fila');
+    li.append(criar('span', arquivo.name), status);
+    $('lista').append(li);
+    itens.push({ arquivo, status, estado: 'fila' });
+  }
+  atualizar();
+}
+
+async function copiar(texto, botao) {
+  const original = botao.textContent;
+  try {
+    await navigator.clipboard.writeText(texto);
+    botao.textContent = 'Copiado!';
+  } catch {
+    botao.textContent = 'Não foi possível copiar';
+  }
+  setTimeout(() => botao.textContent = original, 1500);
+}
+
+function baixar(nome, texto) {
+  const link = criar('a');
+  link.href = URL.createObjectURL(new Blob([texto], { type: 'text/plain;charset=utf-8' }));
+  link.download = nome;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+function mostrar(nome, texto) {
+  const cartao = criar('article');
+  const campo = criar('textarea');
+  campo.value = texto || '(nenhuma fala detectada)';
+  campo.setAttribute('aria-label', 'Texto de ' + nome);
+  const botoes = criar('div', '', 'botoes');
+  const copia = criar('button', 'Copiar');
+  copia.onclick = () => copiar(campo.value, copia);
+  const salva = criar('button', 'Baixar .txt');
+  salva.onclick = () => baixar(nome.replace(/\.[^.]+$/, '') + '.txt', campo.value);
+  botoes.append(copia, salva);
+  cartao.append(criar('h3', nome), campo, botoes);
+  $('resultados').append(cartao);
+  campo.style.height = Math.min(campo.scrollHeight + 4, 420) + 'px';
+  prontos.push({ nome, campo });
+}
+
+const tudo = () => prontos.map(p => `### ${p.nome}\n\n${p.campo.value}`).join('\n\n');
+
+async function processar() {
+  ocupado = true;
+  atualizar();
+  // O laço também pega arquivos adicionados durante a transcrição.
+  for (let i = 0; i < itens.length; i++) {
+    const item = itens[i];
+    if (item.estado === 'pronto') continue;
+    const inicio = Date.now();
+    item.status.className = '';
+    const contar = () => item.status.textContent = `Transcrevendo… ${Math.round((Date.now() - inicio) / 1000)}s`;
+    contar();
+    const relogio = setInterval(contar, 1000);
+    try {
+      const resposta = await fetch('/transcrever', { method: 'POST', headers: { 'X-Transcrever': '1' }, body: item.arquivo });
+      const dados = await resposta.json();
+      if (!resposta.ok) throw new Error(dados.erro);
+      mostrar(item.arquivo.name, dados.texto);
+      item.estado = 'pronto';
+      item.status.textContent = 'Pronto ✓';
+    } catch (erro) {
+      item.status.className = 'erro';
+      item.status.textContent = 'Erro';
+      item.status.title = erro.message;
+      const aviso = criar('article');
+      aviso.append(criar('h3', item.arquivo.name), criar('div', erro.message === 'Failed to fetch'
+        ? 'Sem conexão com o app. Ele ainda está rodando no Terminal?' : erro.message, 'erro'));
+      $('resultados').append(aviso);
+    } finally {
+      clearInterval(relogio);
+      atualizar();
+    }
+  }
+  ocupado = false;
+  atualizar();
+}
+
+$('arquivos').onchange = e => { adicionar(e.target.files); e.target.value = ''; };
+$('iniciar').onclick = processar;
+$('limpar').onclick = () => {
+  itens = []; prontos = [];
+  $('lista').replaceChildren();
+  $('resultados').replaceChildren();
+  atualizar();
+};
+$('copiarTudo').onclick = e => copiar(tudo(), e.target);
+$('baixarTudo').onclick = () => baixar('transcricoes.txt', tudo());
+
+// Arrastar e soltar (em qualquer lugar da página)
+addEventListener('dragover', e => { e.preventDefault(); $('area').classList.add('sobre'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) $('area').classList.remove('sobre'); });
+addEventListener('drop', e => { e.preventDefault(); $('area').classList.remove('sobre'); adicionar(e.dataTransfer.files); });
+addEventListener('beforeunload', e => { if (ocupado) e.preventDefault(); });
+</script>
+</body>
+</html>
